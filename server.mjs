@@ -1,3 +1,4 @@
+import { join, dirname } from 'node:path'
 import http from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -40,18 +41,26 @@ const local = await listen((req, send) => {
 
 link = local
 if (process.argv.includes('--public')) {
-  tunnel = spawn('cloudflared', ['tunnel', '--url', local, '--no-autoupdate'], {stdio:['ignore','ignore','pipe']})
+  const desktop = process.argv.includes('--desktop')
+  const binary = desktop ? join(dirname(process.execPath), 'cloudflared') : 'cloudflared'
+  if (desktop) {
+    const parent = process.ppid
+    setInterval(() => { if (process.ppid !== parent) process.exit() }, 1000)
+  }
+  tunnel = spawn(binary, ['tunnel', '--url', local, '--no-autoupdate'], {stdio:['ignore','ignore','pipe']})
   const timeout = setTimeout(() => { console.error('Tunnel timeout'); process.exit(1) }, 45000)
   tunnel.on('error', () => { console.error('Install cloudflared first'); process.exit(1) })
   tunnel.on('exit', () => { console.error('Tunnel closed'); process.exit(1) })
   process.on('exit', () => tunnel.kill())
   for (const sig of ['SIGINT','SIGTERM']) process.on(sig, () => process.exit())
   link = await new Promise(resolve => {
-    let log = ''
+    let log = '', publicURL
     tunnel.stderr.on('data', chunk => {
       log = (log + chunk).slice(-4096)
       const match = log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)
-      if (match) resolve(match[0])
+      if (match) publicURL = match[0]
+      // Quick Tunnel allocates a URL before it connects to the edge.
+      if (publicURL && log.includes('Registered tunnel connection')) resolve(publicURL)
     })
   })
   clearTimeout(timeout)
