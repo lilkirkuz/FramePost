@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FramePost · Просмотр</title>
+<style>
+body{margin:0;background:#101416;color:#b9c9c6;font:15px system-ui}
+main{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr)}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px;gap:14px}
+b{color:#87ebbc}img{width:100%;height:100%;object-fit:contain}
+</style>
+<main><header><b>FramePost</b><span role="status">Подключение…</span></header><img hidden alt="Экран отправителя"></main>
+<script type="module">
+const img = document.querySelector('img'), label = document.querySelector('span')
+const key = location.hash.slice(1)
+let prev
+function clear(text) {
+  img.hidden = true
+  img.removeAttribute('src')
+  if (prev) URL.revokeObjectURL(prev)
+  prev = null
+  label.textContent = text
+}
+async function refresh() {
+  try {
+    const r = await fetch('/frame',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(5000)})
+    if (r.status === 403) return clear('Показ завершён или ссылка неверна')
+    if (r.status === 204) clear('Ждём свежий кадр…')
+    else {
+      if (!r.ok || r.headers.get('content-type')!=='image/jpeg') throw Error()
+      const next = URL.createObjectURL(await r.blob())
+      img.src = next
+      img.hidden = false
+      if (prev) URL.revokeObjectURL(prev)
+      prev = next
+      label.textContent = 'Получено · '+new Date().toLocaleTimeString()
+    }
+  } catch { clear('Восстанавливаем связь…') }
+  setTimeout(refresh,1000)
+}
+refresh()
+</script></html>

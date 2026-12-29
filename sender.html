@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FramePost · Отправитель</title>
+<style>
+*{box-sizing:border-box}body{background:#121719;color:#f5f8f6;margin:0;font:16px/1.5 system-ui}
+main{width:min(580px,92%);margin:10vh auto}header{font-weight:650;font-size:22px}
+b{color:#87ebbc}h1{font-size:clamp(28px,6vw,42px);line-height:1.12;letter-spacing:-.04em;margin:48px 0 16px}
+p{color:#b4c3c4}button,input{font:inherit;border:0;border-radius:10px;padding:13px 18px}
+button{background:#87ebbc;color:#10271d;font-weight:650;cursor:pointer;margin:8px 8px 8px 0}
+input{width:100%;background:#293337;color:white}#stop{background:#ffafa2}
+</style>
+<main><header><b>▣</b> FramePost</header>
+<h1 id="state">Показать экран</h1>
+<p>Выберите окно, вкладку или весь экран. Зрители увидят один кадр в секунду без звука. Оставьте эту вкладку открытой.</p>
+<button id="start">Выбрать окно или экран</button>
+<section hidden id="live"><p id="mode"></p><input readonly aria-label="Ссылка зрителя" id="link">
+<button id="copy">Скопировать ссылку</button><button id="stop">Остановить</button></section>
+<p id="info" role="status"></p></main>
+<script type="module">
+const el = id => document.getElementById(id)
+const admin = location.hash.slice(1)
+let stream, session, timer
+const video = document.createElement('video'), canvas = document.createElement('canvas')
+video.muted = true
+async function post(path, body) {
+  const r = await fetch('/'+path, {method:'POST', headers:{Authorization:'Bearer '+admin,'X-Session':session || ''},body,keepalive:path==='stop'})
+  if (!r.ok) throw Error('Session closed')
+  return r.text()
+}
+function stop(message='Показ завершён') {
+  clearTimeout(timer)
+  if (session) post('stop').catch(()=>{})
+  session = null
+  stream?.getTracks().forEach(t=>t.stop())
+  video.srcObject = stream = null
+  canvas.width = 0
+  el('live').hidden = true
+  el('start').hidden = false
+  el('link').value = el('info').textContent = ''
+  el('state').textContent = message
+  document.title = 'FramePost · Отправитель'
+}
+async function tick(id) {
+  const time = performance.now()
+  try {
+    const scale = Math.min(1,1920/video.videoWidth,1080/video.videoHeight)
+    canvas.width = video.videoWidth*scale
+    canvas.height = video.videoHeight*scale
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+    const blob = await new Promise(done=>canvas.toBlob(done,'image/jpeg',.84))
+    if (session !== id) return
+    await post('upload',blob)
+    if (session !== id) return
+    el('info').textContent = 'Последний кадр · '+new Date().toLocaleTimeString()
+    timer = setTimeout(()=>tick(id), Math.max(0,1000-performance.now()+time))
+  } catch { if (session === id) stop('Связь прервалась. Запустите показ заново') }
+}
+el('start').onclick = async () => {
+  el('start').disabled = true
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({video:true,audio:false})
+    video.srcObject = stream
+    await video.play()
+    const url = new URL(await post('start'))
+    session = url.hash.slice(1)
+    const track = stream.getVideoTracks()[0]
+    track.onended = ()=>stop()
+    if (track.readyState !== 'live') return stop()
+    el('link').value = url.href
+    el('mode').textContent = url.protocol==='https:' ? 'Доступ через Cloudflare есть у каждого, кто получил ссылку. Передавайте её только доверенным людям.' : 'Локальная проверка. Ссылка работает только на этом компьютере.'
+    el('state').textContent = document.title = '🔴 Идёт показ экрана'
+    el('live').hidden = false
+    el('start').hidden = true
+    el('copy').textContent = 'Скопировать ссылку'
+    tick(session)
+  } catch { stop('Показ не начат. Проверьте разрешение на запись экрана и ссылку запуска') }
+  finally { el('start').disabled = false }
+}
+el('stop').onclick = ()=>stop()
+window.addEventListener('pagehide',()=>stop())
+el('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(el('link').value); el('copy').textContent='Скопировано' }
+  catch { el('link').select() }
+}
+</script></html>
